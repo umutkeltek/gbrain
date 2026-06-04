@@ -21,7 +21,7 @@
  *     rotation (via configureGateway()) invalidates stale entries.
  */
 
-import { embed as aiEmbed, embedMany, generateObject, generateText } from 'ai';
+import { embed as aiEmbed, embedMany, generateObject, generateText, jsonSchema } from 'ai';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { listRecipes } from './recipes/index.ts';
 import { createOpenAI } from '@ai-sdk/openai';
@@ -2364,6 +2364,78 @@ async function classifyGatewayGuardrail(input: {
   }
 }
 
+/**
+ * Convert gbrain's ChatMessage[] — which the subagent loop persists in Anthropic
+ * content-block shape (tool_use / tool_result / tool_use_id) — into the AI SDK's
+ * standard ModelMessage[] (tool-call / tool-result, with tool-results moved into a
+ * separate role:'tool' message). This makes the agent loop OpenAI-shaped, native
+ * for DeepSeek and every openai-compatible provider, instead of passing Anthropic
+ * blocks straight to the SDK (which the non-Anthropic path rejects). Accepts either
+ * block dialect (Anthropic underscores or the canonical hyphenated ChatBlock).
+ */
+function toModelMessages(messages: ChatMessage[]): any[] {
+  // Map toolCallId -> toolName from assistant tool calls so tool-results (which
+  // Anthropic stores without the tool name) can be filled in for the SDK schema.
+  const toolNameById = new Map<string, string>();
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) continue;
+    for (const b of m.content as any[]) {
+      if (b?.type === 'tool-call' || b?.type === 'tool_use') {
+        const id = b.toolCallId ?? b.id;
+        const name = b.toolName ?? b.name;
+        if (id && name) toolNameById.set(id, name);
+      }
+    }
+  }
+
+  const out: any[] = [];
+  for (const m of messages) {
+    if (typeof m.content === 'string') {
+      out.push({ role: m.role, content: m.content });
+      continue;
+    }
+    const parts: any[] = [];        // text + tool-call → original role
+    const toolResults: any[] = [];  // tool-result → a separate role:'tool' message
+    for (const b of m.content as any[]) {
+      const t = b?.type;
+      if (t === 'text') {
+        parts.push({ type: 'text', text: b.text ?? '' });
+      } else if (t === 'tool-call' || t === 'tool_use') {
+        parts.push({
+          type: 'tool-call',
+          toolCallId: b.toolCallId ?? b.id,
+          toolName: b.toolName ?? b.name,
+          input: b.input ?? b.args ?? {},
+        });
+      } else if (t === 'tool-result' || t === 'tool_result') {
+        const id = b.toolCallId ?? b.tool_use_id;
+        const raw = b.output ?? b.content ?? b.result ?? '';
+        let output: any;
+        if (raw && typeof raw === 'object' && typeof (raw as any).type === 'string' && 'value' in raw) {
+          output = raw; // already a ToolResultOutput
+        } else if (typeof raw === 'string') {
+          output = { type: 'text', value: raw };
+        } else {
+          output = { type: 'json', value: raw ?? {} };
+        }
+        toolResults.push({
+          type: 'tool-result',
+          toolCallId: id,
+          toolName: b.toolName ?? toolNameById.get(id) ?? 'tool',
+          output,
+        });
+      }
+    }
+    if (parts.length > 0) {
+      out.push({ role: m.role === 'tool' ? 'assistant' : m.role, content: parts });
+    }
+    if (toolResults.length > 0) {
+      out.push({ role: 'tool', content: toolResults });
+    }
+  }
+  return out;
+}
+
 export async function chat(opts: ChatOpts): Promise<ChatResult> {
   const tracker = __budgetStore.getStore() ?? null;
   const modelStrEarly = opts.model ?? getChatModel();
@@ -2457,7 +2529,7 @@ export async function chat(opts: ChatOpts): Promise<ChatResult> {
   const tools = (opts.tools ?? []).reduce((acc, t) => {
     acc[t.name] = {
       description: t.description,
-      inputSchema: { jsonSchema: t.inputSchema } as any,
+      inputSchema: jsonSchema(t.inputSchema as any),
     };
     return acc;
   }, {} as Record<string, any>);
@@ -2487,7 +2559,7 @@ export async function chat(opts: ChatOpts): Promise<ChatResult> {
     const result = await generateText({
       model,
       system: opts.system,
-      messages: opts.messages as any,
+      messages: toModelMessages(opts.messages),
       tools: opts.tools && opts.tools.length > 0 ? tools : undefined,
       maxOutputTokens: opts.maxTokens ?? 4096,
       abortSignal: opts.abortSignal,
@@ -2638,6 +2710,16 @@ export interface ToolLoopOpts {
   ) => Promise<{ gbrainToolUseId: string }>;
   onToolCallComplete?: (gbrainToolUseId: string, output: unknown) => Promise<void>;
   onToolCallFailed?: (gbrainToolUseId: string, error: string) => Promise<void>;
+  /**
+   * Persist the assembled tool-results turn (the user message that feeds all
+   * tool outputs back to the model). Fires AFTER every tool in the turn settles,
+   * BEFORE the next chat() call — the missing symmetric half of onAssistantTurn.
+   * Without it the tool-results message is never written to durable history, so
+   * a worker restart between turns resumes from an assistant turn whose
+   * tool-calls have no results, and the next chat() throws
+   * AI_MissingToolResultsError. (D11 step 5: settle the turn.)
+   */
+  onToolResults?: (turnIdx: number, messageIdx: number, blocks: ChatBlock[]) => Promise<void>;
 
   /** Optional per-call heartbeat for observability. */
   onHeartbeat?: (event: string, data: Record<string, unknown>) => void;
@@ -2861,9 +2943,12 @@ export async function toolLoop(opts: ToolLoopOpts): Promise<ToolLoopResult> {
 
     if (stopReason === 'aborted') break;
 
-    // Feed all tool results back as a single user message.
+    // Feed all tool results back as a single user message. Persist it BEFORE
+    // pushing onward so a crash/restart between turns resumes from a COMPLETE
+    // history (assistant tool-calls + their results), not a dangling tool-call
+    // turn that the next chat() would reject with AI_MissingToolResultsError.
     const userMessageIdx = messageIdx++;
-    void userMessageIdx;
+    await opts.onToolResults?.(turnIdx, userMessageIdx, toolResultBlocks);
     messages.push({ role: 'user', content: toolResultBlocks });
 
     turnIdx++;

@@ -26,6 +26,7 @@ This is the dispatcher. Skills are the implementation. **Read the skill file bef
 | "validate frontmatter", "check frontmatter", "fix frontmatter", "frontmatter audit", "brain lint" | `skills/frontmatter-guard/SKILL.md` |
 | "what search mode", "is my cache hot", "tune my retrieval", "compare search modes", "clear search overrides" | `gbrain search modes/stats/tune` directly. See `skills/conventions/search-modes.md` |
 | "eval results", "search benchmark", "haters-immune methodology", "regression check on retrieval" | `gbrain eval run-all` / `gbrain eval compare`. See `docs/eval/SEARCH_MODE_METHODOLOGY.md` |
+| "how do brain and gbrain connect", "is gbrain connected to hermes", "use gbrain with my operating system", "route this between brain and the control plane", "source-of-truth routing" | `skills/umut-os-bridge/SKILL.md` |
 
 ## Content & media ingestion
 
@@ -62,10 +63,12 @@ This is the dispatcher. Skills are the implementation. **Read the skill file bef
 | "Skillify this", "is this a skill?", "make this proper" | `skills/skillify/SKILL.md` |
 | "Compress my resolver", "AGENTS.md too large", "RESOLVER.md too big", "functional area dispatcher", "shrink routing table" | `skills/functional-area-resolver/SKILL.md` |
 | "Is gbrain healthy?", morning health check, skillpack-check | `skills/skillpack-check/SKILL.md` |
-| "harvest this skill into gbrain", "publish this skill to gbrain", "lift this skill upstream", "share this skill with other gbrain clients", "promote my skill to gbrain" | `skills/skillpack-harvest/SKILL.md` |
+| "harvest this skill into gbrain", "harvest my skill into gbrain for the other clients", "publish this skill to gbrain", "publish my fork-only skill upstream", "lift this skill upstream", "lift this skill back into gbrain so others can use it", "share this skill with other gbrain clients", "share this skill with the gbrain bundle", "promote my skill to gbrain", "promote this skill to gbrain so neuromancer can scaffold it", "I want this skill in the gbrain bundle", "move my custom skill into the gbrain core" | `skills/skillpack-harvest/SKILL.md` |
 | Post-restart health + auto-fix, "did the container restart break anything", smoke test | `skills/smoke-test/SKILL.md` |
 | Cross-modal review, second opinion | `skills/cross-modal-review/SKILL.md` |
 | "Validate skills", skill health check | `skills/testing/SKILL.md` |
+| "vet this skill", "is this skill safe", "before installing this skill", "check skill security", "skill security audit", "vet before install" | `skills/skill-vetter/SKILL.md` |
+| "log a learning", "record this mistake", "that's wrong", "review learnings", "self-improve", "capture this correction" | `skills/self-improving-agent/SKILL.md` |
 | Webhook setup, external event processing | `skills/webhook-transforms/SKILL.md` |
 | "Spawn agent", "background task", "parallel tasks", "steer agent", "pause/resume agent", "gbrain jobs submit", "submit a gbrain job", "submit a shell job", "shell job" | `skills/minion-orchestrator/SKILL.md` |
 | "present options", "ask before proceeding", "choice gate", "user decision" | `skills/ask-user/SKILL.md` |

@@ -111,6 +111,17 @@ export function assertTouchpoint(
   modelId: string,
   extendedModels?: ReadonlySet<string>,
 ): void {
+  // POLICY (umut, 2026-06-04): LLM generation is locked to DeepSeek + free providers.
+  // OpenAI is permitted for EMBEDDINGS ONLY; Anthropic/Claude is never used at all.
+  // Enforced at this single touchpoint chokepoint so NO caller — config, hardcoded
+  // default, or paid ensemble (e.g. grade-takes) — can route generation to a paid
+  // Claude/GPT model. 'embedding' is the only allowed OpenAI touchpoint.
+  if (touchpoint !== 'embedding' && (recipe.id === 'anthropic' || recipe.id === 'openai')) {
+    throw new AIConfigError(
+      `Policy: ${recipe.id} generation is disabled (touchpoint "${touchpoint}").`,
+      'Generation is locked to DeepSeek + free providers. OpenAI is permitted for embeddings only; Anthropic is never used. Set the model to deepseek:deepseek-chat or a free provider.',
+    );
+  }
   const tp = getTouchpoint(recipe, touchpoint);
   if (!tp) {
     throw new AIConfigError(

@@ -243,6 +243,10 @@ const PRUNE_DIR_NAMES = new Set<string>([
   'node_modules',
   '.raw',
   'ops',
+  // Claude Code persisted tool-output dumps (~/.claude/projects/*/tool-results/*.txt):
+  // raw command output, never knowledge. Skip so the dream synthesizer never
+  // wastes a verdict call on them or promotes a noise-derived take.
+  'tool-results',
 ]);
 
 /**

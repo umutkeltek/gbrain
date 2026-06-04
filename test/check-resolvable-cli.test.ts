@@ -149,8 +149,18 @@ describe('check-resolvable — unit: resolveSkillsDir', () => {
     // in test/repo-root.test.ts that drive autoDetectSkillsDirReadOnly
     // with mocked env to suppress the install-path success.
     const empty = mkdtempSync(join(tmpdir(), 'empty-for-resolve-'));
+    const fakeHome = mkdtempSync(join(tmpdir(), 'empty-home-for-resolve-'));
     const original = process.cwd();
+    const prevOpenClaw = process.env.OPENCLAW_WORKSPACE;
+    const prevGbrainSkills = process.env.GBRAIN_SKILLS_DIR;
+    const prevHome = process.env.HOME;
     try {
+      // Keep this regression hermetic on machines that have a default
+      // ~/.openclaw/workspace. Otherwise the earlier OpenClaw home tier is
+      // expected to win before the read-only install-path fallback.
+      process.env.OPENCLAW_WORKSPACE = '';
+      process.env.GBRAIN_SKILLS_DIR = '';
+      process.env.HOME = fakeHome;
       process.chdir(empty);
       const r = resolveSkillsDir({ help: false, json: false, fix: false, dryRun: false, verbose: false, strict: false, skillsDir: null });
       // Install-path fallback succeeds when test runs inside the gbrain repo.
@@ -159,7 +169,14 @@ describe('check-resolvable — unit: resolveSkillsDir', () => {
       expect(r.source).toBe('install_path');
     } finally {
       process.chdir(original);
+      if (prevOpenClaw === undefined) delete process.env.OPENCLAW_WORKSPACE;
+      else process.env.OPENCLAW_WORKSPACE = prevOpenClaw;
+      if (prevGbrainSkills === undefined) delete process.env.GBRAIN_SKILLS_DIR;
+      else process.env.GBRAIN_SKILLS_DIR = prevGbrainSkills;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
       rmSync(empty, { recursive: true, force: true });
+      rmSync(fakeHome, { recursive: true, force: true });
     }
   });
 
@@ -383,11 +400,14 @@ describe('gbrain check-resolvable CLI — integration', () => {
   it('v0.31.7 D6: --fix refuses when source is install_path', () => {
     // Run from a guaranteed-empty tempdir so the install-path fallback fires.
     const empty = mkdtempSync(join(tmpdir(), 'cr-fix-installpath-'));
+    const fakeHome = mkdtempSync(join(tmpdir(), 'cr-fix-empty-home-'));
     try {
-      // Pass --fix; expect refusal exit + clear error message.
+      // Pass --fix; expect refusal exit + clear error message. HOME is isolated
+      // so a developer's ~/.openclaw/workspace does not legitimately take
+      // precedence over the install-path fallback this test is exercising.
       const r = spawnSync('bun', ['run', CLI, 'check-resolvable', '--fix'], {
         cwd: empty,
-        env: { ...process.env, OPENCLAW_WORKSPACE: '', GBRAIN_SKILLS_DIR: '' },
+        env: { ...process.env, OPENCLAW_WORKSPACE: '', GBRAIN_SKILLS_DIR: '', HOME: fakeHome },
         encoding: 'utf-8',
       });
       expect(r.status).toBe(1);
@@ -396,6 +416,7 @@ describe('gbrain check-resolvable CLI — integration', () => {
       expect(r.stderr).toMatch(/GBRAIN_SKILLS_DIR|OPENCLAW_WORKSPACE|--skills-dir/);
     } finally {
       rmSync(empty, { recursive: true, force: true });
+      rmSync(fakeHome, { recursive: true, force: true });
     }
   });
 });

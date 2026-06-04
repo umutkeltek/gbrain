@@ -4382,7 +4382,19 @@ export class PostgresEngine implements BrainEngine {
     // is working as intended, not an orphan.
     const [h] = await sql`
       WITH entity_pages AS (
-        SELECT id, slug FROM pages WHERE type IN ('person', 'company')
+        -- Adapted-brain graph coverage: stock GBrain treats only people/companies
+        -- as entities. Umut's canonical brain uses projects/systems/portfolio/etc.
+        -- as first-class graph entities, so health should measure those canonical
+        -- pages instead of reporting 0% just because there are no people/company pages.
+        SELECT id, slug FROM pages
+        WHERE page_kind = 'markdown'
+          AND type IN ('person', 'company', 'project', 'system', 'asset', 'principal', 'portfolio', 'operating_note', 'relationship', 'decision', 'content')
+          AND (
+            slug LIKE 'people/%' OR slug LIKE 'companies/%' OR slug LIKE 'projects/%' OR slug LIKE 'systems/%' OR
+            slug LIKE 'assets/%' OR slug LIKE 'principal/%' OR slug LIKE 'portfolio/%' OR slug LIKE 'operating-system/%' OR
+            slug LIKE 'relationships/%' OR slug LIKE 'decisions/%' OR slug LIKE 'content/%'
+          )
+          AND lower(slug) NOT LIKE '%/readme'
       )
       SELECT
         (SELECT count(*) FROM pages) as page_count,
@@ -4401,8 +4413,13 @@ export class PostgresEngine implements BrainEngine {
         (SELECT count(*) FROM content_chunks WHERE embedded_at IS NULL) as missing_embeddings,
         (SELECT count(*) FROM links) as link_count,
         (SELECT count(DISTINCT page_id) FROM timeline_entries) as pages_with_timeline,
+        (SELECT count(*) FROM entity_pages) as entity_count,
         (SELECT count(*) FROM entity_pages e
-         WHERE EXISTS (SELECT 1 FROM links l WHERE l.to_page_id = e.id))::float /
+         WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.to_page_id = e.id)
+           AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_page_id = e.id)
+        ) as entity_orphan_pages,
+        (SELECT count(*) FROM entity_pages e
+         WHERE EXISTS (SELECT 1 FROM links l WHERE l.from_page_id = e.id OR l.to_page_id = e.id))::float /
           GREATEST((SELECT count(*) FROM entity_pages), 1)::float as link_coverage,
         (SELECT count(*) FROM entity_pages e
          WHERE EXISTS (SELECT 1 FROM timeline_entries te WHERE te.page_id = e.id))::float /
@@ -4413,7 +4430,14 @@ export class PostgresEngine implements BrainEngine {
       SELECT p.slug,
              (SELECT count(*) FROM links l WHERE l.from_page_id = p.id OR l.to_page_id = p.id)::int as link_count
       FROM pages p
-      WHERE p.type IN ('person', 'company')
+      WHERE p.page_kind = 'markdown'
+        AND p.type IN ('person', 'company', 'project', 'system', 'asset', 'principal', 'portfolio', 'operating_note', 'relationship', 'decision', 'content')
+        AND (
+          p.slug LIKE 'people/%' OR p.slug LIKE 'companies/%' OR p.slug LIKE 'projects/%' OR p.slug LIKE 'systems/%' OR
+          p.slug LIKE 'assets/%' OR p.slug LIKE 'principal/%' OR p.slug LIKE 'portfolio/%' OR p.slug LIKE 'operating-system/%' OR
+          p.slug LIKE 'relationships/%' OR p.slug LIKE 'decisions/%' OR p.slug LIKE 'content/%'
+        )
+        AND lower(p.slug) NOT LIKE '%/readme'
       ORDER BY link_count DESC
       LIMIT 5
     `;
@@ -4424,11 +4448,13 @@ export class PostgresEngine implements BrainEngine {
     const deadLinks = Number(h.dead_links);
     const linkCount = Number(h.link_count);
     const pagesWithTimeline = Number(h.pages_with_timeline);
+    const entityCount = Number(h.entity_count);
+    const entityOrphanPages = Number(h.entity_orphan_pages);
 
     // brain_score: 0-100 weighted average
-    const linkDensity = pageCount > 0 ? Math.min(linkCount / pageCount, 1) : 0;
-    const timelineCoverageWhole = pageCount > 0 ? Math.min(pagesWithTimeline / pageCount, 1) : 0;
-    const noOrphans = pageCount > 0 ? 1 - (orphanPages / pageCount) : 1;
+    const linkDensity = entityCount > 0 ? Number(h.link_coverage) : (pageCount > 0 ? Math.min(linkCount / pageCount, 1) : 0);
+    const timelineCoverageWhole = entityCount > 0 ? Number(h.timeline_coverage) : (pageCount > 0 ? Math.min(pagesWithTimeline / pageCount, 1) : 0);
+    const noOrphans = entityCount > 0 ? 1 - (entityOrphanPages / entityCount) : (pageCount > 0 ? 1 - (orphanPages / pageCount) : 1);
     const noDeadLinks = pageCount > 0 ? 1 - Math.min(deadLinks / pageCount, 1) : 1;
     // Per-component points. Sum equals brainScore by construction.
     //

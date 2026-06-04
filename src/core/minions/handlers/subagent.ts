@@ -223,8 +223,13 @@ export function makeSubagentHandler(deps: SubagentDeps) {
     // provider in src/core/ai/recipes/). When OFF, route through the legacy
     // Anthropic-direct path AND refuse non-Anthropic models loudly.
     const useGatewayLoopRaw = await engine.getConfig('agent.use_gateway_loop').catch(() => null);
-    const useGatewayLoop = typeof useGatewayLoopRaw === 'string' &&
-      (useGatewayLoopRaw === 'true' || useGatewayLoopRaw === '1');
+    // POLICY (umut, 2026-06-04): generation is locked to DeepSeek (non-Anthropic), and
+    // Anthropic is policy-blocked at the gateway. A non-Anthropic model can ONLY run via
+    // the gateway-native loop, so enable it unconditionally for non-Anthropic providers
+    // (the config flag isn't in the schema, so getConfig throws→null and never enables it).
+    const useGatewayLoop = (typeof useGatewayLoopRaw === 'string' &&
+      (useGatewayLoopRaw === 'true' || useGatewayLoopRaw === '1'))
+      || !isAnthropicProvider(model);
     if (!useGatewayLoop && !isAnthropicProvider(model)) {
       throw new Error(
         `subagent job: resolved model "${model}" is non-Anthropic but agent.use_gateway_loop is not enabled. ` +
@@ -903,6 +908,24 @@ async function runSubagentViaGateway(args: GatewayRunArgs): Promise<SubagentResu
          WHERE gbrain_tool_use_id::text = $2`,
         [errorMsg, gbrainToolUseId],
       );
+    },
+    onToolResults: async (_turnIdx, messageIdx, blocks) => {
+      // Persist the tool-results turn so crash-replay reconstructs a COMPLETE
+      // history. Stores the gateway's v2 tool-result shape; on replay
+      // adaptContentBlocksToChatBlocks reads it back and toModelMessages maps
+      // it to a role:'tool' message. persistMessage is ON CONFLICT DO NOTHING,
+      // so this is idempotent across retries. This is the write that was
+      // missing — without it every interrupted multi-tool job was unrecoverable.
+      await persistMessage(engine, ctx.id, {
+        message_idx: messageIdx,
+        role: 'user',
+        content_blocks: blocks as unknown as ContentBlock[],
+        tokens_in: null,
+        tokens_out: null,
+        tokens_cache_read: null,
+        tokens_cache_create: null,
+        model: null,
+      });
     },
     onHeartbeat: heartbeat,
   });

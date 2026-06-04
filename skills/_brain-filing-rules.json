@@ -40,6 +40,12 @@
       "description": "A multi-session piece of work with its own arc."
     },
     {
+      "kind": "operating-system",
+      "directory": "operating-system/",
+      "examples": ["cross-agent control-plane rules", "knowledge-layer maps", "operator workflow notes"],
+      "description": "Durable notes about how the user's personal operating system, GBrain, Hermes, control-plane repo, and agent workflows fit together. Use for meaning and routing rules, not runtime authority or raw session dumps."
+    },
+    {
       "kind": "analysis",
       "directory": "analysis/",
       "examples": ["deep dives", "comparative studies"],
