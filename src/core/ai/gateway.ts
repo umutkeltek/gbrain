@@ -2373,6 +2373,26 @@ async function classifyGatewayGuardrail(input: {
  * blocks straight to the SDK (which the non-Anthropic path rejects). Accepts either
  * block dialect (Anthropic underscores or the canonical hyphenated ChatBlock).
  */
+/**
+ * Coerce an arbitrary JS value into a strict JSON value the AI SDK's
+ * `jsonValueSchema` accepts. JSON.stringify drops `undefined` object
+ * properties, functions and symbols, and maps NaN/Infinity → null; the
+ * round-trip yields a clean value. Falls back to null on circular refs /
+ * BigInt. This is load-bearing: DeepSeek's parallel tool-calls surface
+ * brain_search / brain_get_page results whose OPTIONAL fields are `undefined`,
+ * and passing those live objects to generate() fails AI_TypeValidationError
+ * (tool-result output of type 'json' is validated against jsonValueSchema,
+ * which rejects undefined) — intermittently, depending on the data.
+ */
+function toJsonSafe(v: unknown): unknown {
+  try {
+    const s = JSON.stringify(v ?? null);
+    return s === undefined ? null : JSON.parse(s);
+  } catch {
+    return null;
+  }
+}
+
 function toModelMessages(messages: ChatMessage[]): any[] {
   // Map toolCallId -> toolName from assistant tool calls so tool-results (which
   // Anthropic stores without the tool name) can be filled in for the SDK schema.
@@ -2411,12 +2431,20 @@ function toModelMessages(messages: ChatMessage[]): any[] {
         const id = b.toolCallId ?? b.tool_use_id;
         const raw = b.output ?? b.content ?? b.result ?? '';
         let output: any;
-        if (raw && typeof raw === 'object' && typeof (raw as any).type === 'string' && 'value' in raw) {
-          output = raw; // already a ToolResultOutput
+        if (raw && typeof raw === 'object' && typeof (raw as any).type === 'string' && 'value' in (raw as any)) {
+          // Already a ToolResultOutput. json / error-json values are validated
+          // against the strict jsonValueSchema, so re-sanitize them; text /
+          // error-text carry plain strings and pass through untouched.
+          const ro: any = raw;
+          output = (ro.type === 'json' || ro.type === 'error-json')
+            ? { type: ro.type, value: toJsonSafe(ro.value) }
+            : ro;
         } else if (typeof raw === 'string') {
           output = { type: 'text', value: raw };
         } else {
-          output = { type: 'json', value: raw ?? {} };
+          // Live JS value from a tool handler — strip undefined/NaN/etc. that
+          // jsonValueSchema rejects (see toJsonSafe).
+          output = { type: 'json', value: toJsonSafe(raw) };
         }
         toolResults.push({
           type: 'tool-result',
