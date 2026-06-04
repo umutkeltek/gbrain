@@ -28,14 +28,15 @@ export async function startMcpServer(engine: BrainEngine) {
   // shape and cast through `any` (the SDK accepts it via the ServerResult union).
   server.setRequestHandler(CallToolRequestSchema, async (request: any): Promise<any> => {
     const { name, arguments: params } = request.params;
-    // v0.28: stdio MCP has no per-token auth (local pipe). Default the
-    // takes-holder allow-list to ['world'] so agent-facing callers don't
-    // see private hunches via takes_list / takes_search / query. Operators
-    // who want stdio to see everything should call ops directly via
-    // `gbrain call <op>` (sets remote=false in src/cli.ts).
+    // v0.28: stdio MCP has no per-token auth (local pipe). Upstream defaults the
+    // takes-holder allow-list to ['world'] (multi-tenant safety). Umut's fork is
+    // single-user and the stdio MCP is read from his OWN devices/agents, so widen
+    // to ['world','umut','brain']: he sees objective facts (world), his own
+    // opinions (umut), and the brain's synthesized takes (brain) — signal/voice
+    // distinction preserved by holder, not relabeled. Patch: umut 2026-06-04.
     return dispatchToolCall(engine, name, params, {
       remote: true,
-      takesHoldersAllowList: ['world'],
+      takesHoldersAllowList: ['world', 'umut', 'brain'],
       // v0.31: source defaults to 'default' for stdio (no per-token scope).
       // Operators who want a different source on stdio MCP should set
       // GBRAIN_SOURCE in the env or use --source via `gbrain call`.
