@@ -87,10 +87,12 @@ export async function runExtractAtomsDrain(
       batches++;
       deps.onBatch?.({ batch: batches, extracted: r.extracted, remaining: before });
 
-      // Stop if a batch made zero forward progress — extraction is failing or
-      // everything left is ineligible (e.g. all skipped). Prevents a hot loop
-      // that spends budget without draining.
-      if (r.extracted === 0 && r.skipped === 0) { stopped = 'no_progress'; break; }
+      // Stop if a batch extracted zero atoms. `skipped` can include transcript
+      // duplicates that do NOT reduce the page backlog counted by
+      // countRemaining(); treating skipped-only batches as progress caused a
+      // 1000-batch hot loop when generation was disabled and the same 12 page
+      // backlog stayed unchanged.
+      if (r.extracted === 0) { stopped = 'no_progress'; break; }
     }
 
     const remaining = await deps.countRemaining();
