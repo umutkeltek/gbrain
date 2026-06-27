@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from 'bun:test';
 import { PGLiteEngine } from '../src/core/pglite-engine.ts';
+import type { BrainEngine } from '../src/core/engine.ts';
 import { resetPgliteState } from './helpers/reset-pglite.ts';
 import {
   loadOpCheckpoint,
@@ -205,6 +206,24 @@ describe('appendCompleted (delta) + union read', () => {
     await recordCompleted(engine, key, ['x', 'y']);
     await recordCompleted(engine, key, ['x']);
     expect((await loadOpCheckpoint(engine, key)).sort()).toEqual(['x']);
+  });
+
+  test('recordCompleted forces serialized JSON through text before jsonb', async () => {
+    let capturedSql = '';
+    let capturedParams: unknown[] | undefined;
+    const fakeEngine = {
+      executeRawDirect: async (sql: string, params?: unknown[]) => {
+        capturedSql = sql;
+        capturedParams = params;
+        return [];
+      },
+    } as unknown as BrainEngine;
+
+    const ok = await recordCompleted(fakeEngine, { op: 'sync-target', fingerprint: 'probe' }, ['b', 'a']);
+
+    expect(ok).toBe(true);
+    expect(capturedSql).toContain('($3::text)::jsonb');
+    expect(capturedParams).toEqual(['sync-target', 'probe', '["a","b"]']);
   });
 
   test('purge of a stale parent cascades to its child rows', async () => {
